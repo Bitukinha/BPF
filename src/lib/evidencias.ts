@@ -14,6 +14,10 @@ export type Evidencia = {
   createdAt: number;
 };
 
+// Na lista as fotos não vêm junto (passariam de 40 MB, acima do limite de resposta
+// do servidor); cada evidência busca as suas com getFotosEvidencia.
+export type EvidenciaResumo = Omit<Evidencia, "fotos"> & { qtdFotos: number };
+
 // Limite por evidência; as fotos já chegam comprimidas pelo navegador.
 export const MAX_FOTOS = 10;
 
@@ -37,10 +41,9 @@ function rowToEvidencia(row: {
   setor: string;
   nao_conformidade: string;
   acao_corretiva: string;
-  foto: string | null;
-  fotos: string[] | null;
+  qtd_fotos: number;
   created_at: Date;
-}): Evidencia {
+}): EvidenciaResumo {
   return {
     id: row.id,
     data: row.data.toISOString().slice(0, 10),
@@ -49,8 +52,7 @@ function rowToEvidencia(row: {
     setor: row.setor,
     naoConformidade: row.nao_conformidade,
     acaoCorretiva: row.acao_corretiva,
-    // Registros antigos só têm a coluna "foto".
-    fotos: row.fotos?.length ? row.fotos : row.foto ? [row.foto] : [],
+    qtdFotos: row.qtd_fotos,
     createdAt: row.created_at.getTime(),
   };
 }
@@ -58,12 +60,24 @@ function rowToEvidencia(row: {
 export const listEvidencias = createServerFn({ method: "GET" }).handler(async () => {
   await withSchema();
   const result = await pool.query(
-    `SELECT id, data, turno, auditor, setor, nao_conformidade, acao_corretiva, foto, fotos, created_at
+    `SELECT id, data, turno, auditor, setor, nao_conformidade, acao_corretiva, created_at,
+            COALESCE(array_length(fotos, 1), CASE WHEN foto IS NULL THEN 0 ELSE 1 END)::int AS qtd_fotos
      FROM evidencias
      ORDER BY created_at DESC`,
   );
   return result.rows.map(rowToEvidencia);
 });
+
+export const getFotosEvidencia = createServerFn({ method: "GET" })
+  .validator((input: unknown) => z.object({ id: z.string() }).parse(input))
+  .handler(async ({ data }) => {
+    await withSchema();
+    const result = await pool.query(`SELECT foto, fotos FROM evidencias WHERE id = $1`, [data.id]);
+    const row = result.rows[0] as { foto: string | null; fotos: string[] | null } | undefined;
+    if (!row) return [];
+    // Registros antigos só têm a coluna "foto".
+    return row.fotos?.length ? row.fotos : row.foto ? [row.foto] : [];
+  });
 
 export const createEvidencia = createServerFn({ method: "POST" })
   .validator((input: unknown) => evidenciaInputSchema.parse(input))

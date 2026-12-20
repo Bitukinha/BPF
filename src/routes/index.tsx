@@ -38,6 +38,8 @@ import {
 import { toast } from "sonner";
 import {
   type Evidencia,
+  type EvidenciaResumo,
+  getFotosEvidencia,
   MAX_FOTOS,
   createEvidencia,
   deleteEvidencia,
@@ -183,7 +185,7 @@ function Index() {
         (filterSetor === "todos" || i.setor === filterSetor) &&
         (filterMes === "todos" || i.data.startsWith(filterMes)),
     );
-    const map = new Map<string, Evidencia[]>();
+    const map = new Map<string, EvidenciaResumo[]>();
     for (const it of filtered) {
       const key = `${it.data}__${it.turno}__${it.auditor}`;
       if (!map.has(key)) map.set(key, []);
@@ -193,7 +195,7 @@ function Index() {
       .sort((a, b) => (a[0] < b[0] ? 1 : -1))
       .map(([key, list]) => {
         const [data, turno, auditor] = key.split("__");
-        const bySetor = new Map<string, Evidencia[]>();
+        const bySetor = new Map<string, EvidenciaResumo[]>();
         for (const it of list) {
           if (!bySetor.has(it.setor)) bySetor.set(it.setor, []);
           bySetor.get(it.setor)!.push(it);
@@ -420,7 +422,7 @@ function ReportSheet({
   auditor: string;
   pageIdx: number;
   totalPages: number;
-  items: Evidencia[];
+  items: EvidenciaResumo[];
   onRemove: (id: string) => void;
 }) {
   return (
@@ -466,21 +468,32 @@ function EvidenceRow({
   item,
   onRemove,
 }: {
-  item: Evidencia;
+  item: EvidenciaResumo;
   onRemove: (id: string) => void;
 }) {
+  // Fotos buscadas por evidência; não mudam depois de salvas.
+  const { data: fotos = [], isLoading: carregandoFotos } = useQuery({
+    queryKey: ["fotos", item.id],
+    queryFn: () => getFotosEvidencia({ data: { id: item.id } }),
+    enabled: item.qtdFotos > 0,
+    staleTime: Infinity,
+  });
   return (
     <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr] gap-0">
       <div className="flex items-center justify-center border-b-2 border-border bg-muted/40 p-3 md:border-b-0 md:border-r-2">
-        {item.fotos.length === 1 ? (
+        {item.qtdFotos > 0 && carregandoFotos ? (
+          <div className="grid h-40 w-full place-items-center rounded border-2 border-dashed border-border text-xs text-muted-foreground">
+            Carregando {item.qtdFotos === 1 ? "foto" : `${item.qtdFotos} fotos`}...
+          </div>
+        ) : fotos.length === 1 ? (
           <img
-            src={item.fotos[0]}
+            src={fotos[0]}
             alt="Evidência fotográfica"
             className="max-h-72 w-auto rounded-sm object-contain"
           />
-        ) : item.fotos.length > 1 ? (
+        ) : fotos.length > 1 ? (
           <div className="grid w-full grid-cols-2 gap-2">
-            {item.fotos.map((f, i) => (
+            {fotos.map((f, i) => (
               <a
                 key={i}
                 href={f}
