@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -34,12 +34,15 @@ import {
   Pencil,
   Check,
   X,
+  CheckCircle2,
+  RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   type Evidencia,
   type EvidenciaResumo,
   getFotosEvidencia,
+  setStatusEvidencia,
   MAX_FOTOS,
   createEvidencia,
   deleteEvidencia,
@@ -54,6 +57,7 @@ import {
 import { type Setor, createSetor, listSetores, updateSetor } from "@/lib/setores";
 import { compressImage } from "@/lib/imagem";
 import nutrimilhoLogo from "@/assets/nutrimilho-logo.png";
+import { Footer, TopBar } from "@/components/Layout";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -155,6 +159,22 @@ function Index() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["evidencias"] }),
     onError: (e) =>
       toast.error(e instanceof Error ? e.message : "Erro ao salvar evidência"),
+  });
+
+  // NC sendo marcada como concluída (abre o diálogo que pede quem concluiu).
+  const [concluirItem, setConcluirItem] = useState<EvidenciaResumo | null>(null);
+
+  const statusMutation = useMutation({
+    mutationFn: (
+      v: { id: string; status: "concluida"; por: string } | { id: string; status: "aberta" },
+    ) => setStatusEvidencia({ data: v }),
+    onSuccess: (_, v) => {
+      toast.success(v.status === "concluida" ? "NC marcada como concluída" : "NC reaberta");
+      setConcluirItem(null);
+      queryClient.invalidateQueries({ queryKey: ["evidencias"] });
+    },
+    onError: (e) =>
+      toast.error(e instanceof Error ? e.message : "Erro ao atualizar a NC"),
   });
 
   const deleteMutation = useMutation({
@@ -326,6 +346,8 @@ function Index() {
                         totalPages={totalPages}
                         items={list}
                         onRemove={removeItem}
+                        onConcluir={setConcluirItem}
+                        onReabrir={(id) => statusMutation.mutate({ id, status: "aberta" })}
                       />
                     );
                   })}
@@ -336,51 +358,21 @@ function Index() {
         )}
       </main>
 
+      <Dialog open={!!concluirItem} onOpenChange={(o) => !o && setConcluirItem(null)}>
+        {concluirItem && (
+          <ConcluirDialog
+            item={concluirItem}
+            auditores={auditores}
+            salvando={statusMutation.isPending}
+            onConfirm={(por) =>
+              statusMutation.mutate({ id: concluirItem.id, status: "concluida", por })
+            }
+          />
+        )}
+      </Dialog>
+
       <Footer />
     </div>
-  );
-}
-
-function TopBar({ onNew }: { onNew: () => void }) {
-  return (
-    <header className="border-b bg-white shadow-sm print:hidden">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3">
-        <img src={nutrimilhoLogo} alt="Nutrimilho" className="h-9 w-auto shrink-0" />
-        <div className="ml-2 hidden min-w-0 border-l pl-3 sm:block">
-          <p className="text-sm font-semibold text-foreground">
-            Evidências de Auditoria de BPF
-          </p>
-          <p className="text-xs text-muted-foreground">
-            Registro de qualidade — Boas Práticas de Fabricação
-          </p>
-        </div>
-        <div className="ml-auto flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => window.print()}
-            className="gap-1 px-2 sm:px-3"
-          >
-            <Printer className="h-4 w-4" /> <span className="hidden sm:inline">PDF</span>
-          </Button>
-          <Button
-            size="sm"
-            onClick={onNew}
-            className="bg-[color:var(--accent-yellow)] text-foreground hover:brightness-95 px-2 sm:px-3"
-          >
-            <Plus className="h-4 w-4 sm:mr-1" /> <span className="hidden sm:inline">Nova evidência</span>
-          </Button>
-        </div>
-      </div>
-    </header>
-  );
-}
-
-function Footer() {
-  return (
-    <footer className="border-t bg-white py-4 text-center text-xs text-muted-foreground print:hidden">
-      © 2026 Nutrimilho - (Novaes Tech) | Todos os direitos reservados
-    </footer>
   );
 }
 
@@ -415,6 +407,8 @@ function ReportSheet({
   totalPages,
   items,
   onRemove,
+  onConcluir,
+  onReabrir,
 }: {
   setor: string;
   data: string;
@@ -424,6 +418,8 @@ function ReportSheet({
   totalPages: number;
   items: EvidenciaResumo[];
   onRemove: (id: string) => void;
+  onConcluir: (item: EvidenciaResumo) => void;
+  onReabrir: (id: string) => void;
 }) {
   return (
     <article className="overflow-hidden rounded-lg border-2 border-border bg-card shadow-sm print:break-after-page print:shadow-none">
@@ -457,7 +453,13 @@ function ReportSheet({
       {/* Rows */}
       <div className="divide-y-2 divide-border">
         {items.map((it) => (
-          <EvidenceRow key={it.id} item={it} onRemove={onRemove} />
+          <EvidenceRow
+            key={it.id}
+            item={it}
+            onRemove={onRemove}
+            onConcluir={onConcluir}
+            onReabrir={onReabrir}
+          />
         ))}
       </div>
     </article>
@@ -467,9 +469,13 @@ function ReportSheet({
 function EvidenceRow({
   item,
   onRemove,
+  onConcluir,
+  onReabrir,
 }: {
   item: EvidenciaResumo;
   onRemove: (id: string) => void;
+  onConcluir: (item: EvidenciaResumo) => void;
+  onReabrir: (id: string) => void;
 }) {
   // Fotos buscadas por evidência; não mudam depois de salvas.
   const { data: fotos = [], isLoading: carregandoFotos } = useQuery({
@@ -530,6 +536,45 @@ function EvidenceRow({
           </div>
           <p className="mt-1 text-sm leading-snug">{item.acaoCorretiva}</p>
         </div>
+        <div className="flex flex-wrap items-center gap-2 border-t-2 border-dashed border-border pt-3">
+          {item.status === "concluida" ? (
+            <>
+              <Badge className="gap-1 bg-brand text-brand-foreground hover:bg-brand/90">
+                <CheckCircle2 className="h-3.5 w-3.5" /> Concluída
+              </Badge>
+              <span className="text-xs text-muted-foreground">
+                {item.concluidaEm
+                  ? `em ${new Date(item.concluidaEm).toLocaleDateString("pt-BR")}${item.concluidaPor ? ` por ${item.concluidaPor}` : ""}`
+                  : "registro anterior ao controle de situação"}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onReabrir(item.id)}
+                className="ml-auto h-7 px-2 text-xs print:hidden"
+              >
+                <RotateCcw className="mr-1 h-3.5 w-3.5" /> Reabrir
+              </Button>
+            </>
+          ) : (
+            <>
+              <Badge
+                variant="outline"
+                className="border-[color:var(--accent-yellow)] bg-[color:var(--accent-yellow)]/20 text-foreground"
+              >
+                Aberta
+              </Badge>
+              <span className="text-xs text-muted-foreground">ação corretiva pendente</span>
+              <Button
+                size="sm"
+                onClick={() => onConcluir(item)}
+                className="ml-auto h-7 bg-brand px-2 text-xs text-brand-foreground hover:bg-brand/90 print:hidden"
+              >
+                <CheckCircle2 className="mr-1 h-3.5 w-3.5" /> Marcar concluída
+              </Button>
+            </>
+          )}
+        </div>
         <div className="mt-auto flex items-center justify-between pt-2 print:hidden">
           <span className="text-xs text-muted-foreground">
             Registrado em {new Date(item.createdAt).toLocaleString("pt-BR")}
@@ -545,6 +590,63 @@ function EvidenceRow({
         </div>
       </div>
     </div>
+  );
+}
+
+function ConcluirDialog({
+  item,
+  auditores,
+  salvando,
+  onConfirm,
+}: {
+  item: EvidenciaResumo;
+  auditores: Auditor[];
+  salvando: boolean;
+  onConfirm: (por: string) => void;
+}) {
+  const [por, setPor] = useState("");
+  const pronto = por.trim().length > 0 && !salvando;
+  return (
+    <DialogContent className="max-w-md">
+      <DialogHeader>
+        <DialogTitle>Concluir não conformidade</DialogTitle>
+        <DialogDescription>
+          {item.setor} · {fmt(item.data)} — {item.naoConformidade}
+        </DialogDescription>
+      </DialogHeader>
+      <div className="grid gap-1.5 py-2">
+        <Label htmlFor="concluida-por">Concluída por</Label>
+        <Input
+          id="concluida-por"
+          list="lista-auditores"
+          placeholder="Nome de quem verificou a ação corretiva"
+          value={por}
+          autoFocus
+          onChange={(e) => setPor(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && pronto) {
+              e.preventDefault();
+              onConfirm(por.trim());
+            }
+          }}
+        />
+        <datalist id="lista-auditores">
+          {auditores.map((a) => (
+            <option key={a.id} value={a.nome} />
+          ))}
+        </datalist>
+        <p className="text-xs text-muted-foreground">A data de conclusão é a de hoje.</p>
+      </div>
+      <DialogFooter>
+        <Button
+          disabled={!pronto}
+          onClick={() => onConfirm(por.trim())}
+          className="bg-brand text-brand-foreground hover:bg-brand/90"
+        >
+          {salvando ? "Salvando..." : "Marcar como concluída"}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
   );
 }
 

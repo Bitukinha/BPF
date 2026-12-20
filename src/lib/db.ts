@@ -65,7 +65,14 @@ function ensureSchema() {
       SELECT DISTINCT setor FROM evidencias
     ) s
     WHERE NOT EXISTS (SELECT 1 FROM setores)
-    ON CONFLICT (nome) DO NOTHING
+    ON CONFLICT (nome) DO NOTHING;
+    -- Situação da NC (aberta/concluida). Ao criar a coluna, as NCs já existentes
+    -- ficam "concluida" (decisão do usuário); daí em diante o padrão é "aberta".
+    -- Na segunda execução o ADD COLUMN não faz nada.
+    ALTER TABLE evidencias ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'concluida';
+    ALTER TABLE evidencias ALTER COLUMN status SET DEFAULT 'aberta';
+    ALTER TABLE evidencias ADD COLUMN IF NOT EXISTS concluida_em TIMESTAMPTZ;
+    ALTER TABLE evidencias ADD COLUMN IF NOT EXISTS concluida_por TEXT
   `);
 }
 

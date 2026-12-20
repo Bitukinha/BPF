@@ -16,7 +16,14 @@ export type Evidencia = {
 
 // Na lista as fotos não vêm junto (passariam de 40 MB, acima do limite de resposta
 // do servidor); cada evidência busca as suas com getFotosEvidencia.
-export type EvidenciaResumo = Omit<Evidencia, "fotos"> & { qtdFotos: number };
+export type StatusNc = "aberta" | "concluida";
+export type EvidenciaResumo = Omit<Evidencia, "fotos"> & {
+  qtdFotos: number;
+  status: StatusNc;
+  /** Nulo nas NCs antigas, marcadas como concluídas na criação da coluna. */
+  concluidaEm: number | null;
+  concluidaPor: string | null;
+};
 
 // Limite por evidência; as fotos já chegam comprimidas pelo navegador.
 export const MAX_FOTOS = 10;
@@ -42,6 +49,9 @@ function rowToEvidencia(row: {
   nao_conformidade: string;
   acao_corretiva: string;
   qtd_fotos: number;
+  status: StatusNc;
+  concluida_em: Date | null;
+  concluida_por: string | null;
   created_at: Date;
 }): EvidenciaResumo {
   return {
@@ -53,6 +63,9 @@ function rowToEvidencia(row: {
     naoConformidade: row.nao_conformidade,
     acaoCorretiva: row.acao_corretiva,
     qtdFotos: row.qtd_fotos,
+    status: row.status,
+    concluidaEm: row.concluida_em ? row.concluida_em.getTime() : null,
+    concluidaPor: row.concluida_por,
     createdAt: row.created_at.getTime(),
   };
 }
@@ -61,6 +74,7 @@ export const listEvidencias = createServerFn({ method: "GET" }).handler(async ()
   await withSchema();
   const result = await pool.query(
     `SELECT id, data, turno, auditor, setor, nao_conformidade, acao_corretiva, created_at,
+            status, concluida_em, concluida_por,
             COALESCE(array_length(fotos, 1), CASE WHEN foto IS NULL THEN 0 ELSE 1 END)::int AS qtd_fotos
      FROM evidencias
      ORDER BY created_at DESC`,
@@ -100,6 +114,30 @@ export const createEvidencia = createServerFn({ method: "POST" })
         data.createdAt,
       ],
     );
+  });
+
+export const setStatusEvidencia = createServerFn({ method: "POST" })
+  .validator((input: unknown) =>
+    z
+      .discriminatedUnion("status", [
+        z.object({ id: z.string(), status: z.literal("concluida"), por: z.string().trim().min(1) }),
+        z.object({ id: z.string(), status: z.literal("aberta") }),
+      ])
+      .parse(input),
+  )
+  .handler(async ({ data }) => {
+    await withSchema();
+    if (data.status === "concluida") {
+      await pool.query(
+        `UPDATE evidencias SET status = 'concluida', concluida_em = now(), concluida_por = $2 WHERE id = $1`,
+        [data.id, data.por],
+      );
+    } else {
+      await pool.query(
+        `UPDATE evidencias SET status = 'aberta', concluida_em = NULL, concluida_por = NULL WHERE id = $1`,
+        [data.id],
+      );
+    }
   });
 
 export const deleteEvidencia = createServerFn({ method: "POST" })
