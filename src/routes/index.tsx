@@ -69,8 +69,21 @@ export const Route = createFileRoute("/")({
 
 const TURNOS = ["Turno A", "Turno B", "Turno C", "Turno D"];
 
+// Data local (não UTC): à noite no Brasil o UTC já é o dia seguinte.
 function todayISO() {
-  return new Date().toISOString().slice(0, 10);
+  const d = new Date();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const dia = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${dia}`;
+}
+const MESES = [
+  "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+  "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+];
+// "2026-12" -> "Dezembro/2026"
+function fmtMes(mes: string) {
+  const [y, m] = mes.split("-");
+  return `${MESES[Number(m) - 1]}/${y}`;
 }
 function fmt(dateISO: string) {
   const [y, m, d] = dateISO.split("-");
@@ -80,6 +93,8 @@ function fmt(dateISO: string) {
 function Index() {
   const queryClient = useQueryClient();
   const [filterSetor, setFilterSetor] = useState<string>("todos");
+  // Abre sempre no mês atual.
+  const [filterMes, setFilterMes] = useState<string>(() => todayISO().slice(0, 7));
   const [open, setOpen] = useState(false);
   const [manageAuditoresOpen, setManageAuditoresOpen] = useState(false);
   const [manageSetoresOpen, setManageSetoresOpen] = useState(false);
@@ -155,11 +170,19 @@ function Index() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["auditores"] }),
   });
 
+  // Meses com evidência, mais o mês atual (mesmo vazio), do mais novo ao mais antigo.
+  const mesesFiltro = useMemo(() => {
+    const meses = new Set(items.map((i) => i.data.slice(0, 7)));
+    meses.add(todayISO().slice(0, 7));
+    return Array.from(meses).sort().reverse();
+  }, [items]);
+
   const grouped = useMemo(() => {
-    const filtered =
-      filterSetor === "todos"
-        ? items
-        : items.filter((i) => i.setor === filterSetor);
+    const filtered = items.filter(
+      (i) =>
+        (filterSetor === "todos" || i.setor === filterSetor) &&
+        (filterMes === "todos" || i.data.startsWith(filterMes)),
+    );
     const map = new Map<string, Evidencia[]>();
     for (const it of filtered) {
       const key = `${it.data}__${it.turno}__${it.auditor}`;
@@ -177,7 +200,7 @@ function Index() {
         }
         return { data, turno, auditor, bySetor };
       });
-  }, [items, filterSetor]);
+  }, [items, filterSetor, filterMes]);
 
   function addItem(e: Evidencia) {
     createMutation.mutate(e);
@@ -198,6 +221,22 @@ function Index() {
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 print:max-w-none print:px-0 print:py-0">
         <div className="mb-4 flex flex-wrap items-center gap-3 print:hidden">
+          <div className="flex items-center gap-2">
+            <Label className="text-sm text-muted-foreground">Mês</Label>
+            <Select value={filterMes} onValueChange={setFilterMes}>
+              <SelectTrigger className="w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="todos">Todos os meses</SelectItem>
+                {mesesFiltro.map((m) => (
+                  <SelectItem key={m} value={m}>
+                    {fmtMes(m)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           <div className="flex items-center gap-2">
             <Label className="text-sm text-muted-foreground">Filtrar setor</Label>
             <Select value={filterSetor} onValueChange={setFilterSetor}>
@@ -261,7 +300,10 @@ function Index() {
             Carregando evidências...
           </div>
         ) : grouped.length === 0 ? (
-          <EmptyState onNew={() => setOpen(true)} />
+          <EmptyState
+            onNew={() => setOpen(true)}
+            filtrado={items.length > 0}
+          />
         ) : (
           <div className="space-y-8">
             {grouped.map((g, gi) => {
@@ -340,13 +382,17 @@ function Footer() {
   );
 }
 
-function EmptyState({ onNew }: { onNew: () => void }) {
+function EmptyState({ onNew, filtrado }: { onNew: () => void; filtrado: boolean }) {
   return (
     <div className="rounded-lg border-2 border-dashed bg-card p-10 text-center">
       <FileText className="mx-auto h-10 w-10 text-muted-foreground" />
-      <h2 className="mt-3 text-lg font-semibold">Nenhuma evidência registrada</h2>
+      <h2 className="mt-3 text-lg font-semibold">
+        {filtrado ? "Nenhuma evidência neste período" : "Nenhuma evidência registrada"}
+      </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Adicione a primeira não conformidade encontrada em auditoria.
+        {filtrado
+          ? "Troque o mês ou o setor no filtro para ver outras evidências."
+          : "Adicione a primeira não conformidade encontrada em auditoria."}
       </p>
       <Button
         onClick={onNew}
