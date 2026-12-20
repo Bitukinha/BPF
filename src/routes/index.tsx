@@ -22,9 +22,23 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
-import { Plus, FileText, Trash2, Printer, Camera, Upload, Users } from "lucide-react";
+import {
+  Plus,
+  FileText,
+  Trash2,
+  Printer,
+  Camera,
+  Upload,
+  Users,
+  Factory,
+  Pencil,
+  Check,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
 import {
   type Evidencia,
+  MAX_FOTOS,
   createEvidencia,
   deleteEvidencia,
   listEvidencias,
@@ -35,6 +49,8 @@ import {
   deleteAuditor,
   listAuditores,
 } from "@/lib/auditores";
+import { type Setor, createSetor, listSetores, updateSetor } from "@/lib/setores";
+import { compressImage } from "@/lib/imagem";
 import nutrimilhoLogo from "@/assets/nutrimilho-logo.png";
 
 export const Route = createFileRoute("/")({
@@ -51,15 +67,6 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
-const SETORES = [
-  "Moagem",
-  "Extrusão",
-  "Expedição",
-  "Manutenção Industrial",
-  "Envase",
-  "Recebimento",
-  "Almoxarifado",
-];
 const TURNOS = ["Turno A", "Turno B", "Turno C", "Turno D"];
 
 function todayISO() {
@@ -75,6 +82,7 @@ function Index() {
   const [filterSetor, setFilterSetor] = useState<string>("todos");
   const [open, setOpen] = useState(false);
   const [manageAuditoresOpen, setManageAuditoresOpen] = useState(false);
+  const [manageSetoresOpen, setManageSetoresOpen] = useState(false);
 
   const { data: items = [], isLoading } = useQuery({
     queryKey: ["evidencias"],
@@ -86,9 +94,50 @@ function Index() {
     queryFn: () => listAuditores(),
   });
 
+  const { data: setores = [] } = useQuery({
+    queryKey: ["setores"],
+    queryFn: () => listSetores(),
+  });
+
+  const setoresAtivos = useMemo(() => setores.filter((s) => s.ativo), [setores]);
+
+  // O filtro mostra todos os setores cadastrados (inclusive inativos) e
+  // qualquer setor que apareça em evidências antigas.
+  const setoresFiltro = useMemo(() => {
+    const nomes = new Set(setores.map((s) => s.nome));
+    for (const it of items) nomes.add(it.setor);
+    return Array.from(nomes).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [setores, items]);
+
+  const invalidateSetores = () => {
+    queryClient.invalidateQueries({ queryKey: ["setores"] });
+    queryClient.invalidateQueries({ queryKey: ["evidencias"] });
+  };
+
+  const createSetorMutation = useMutation({
+    mutationFn: (setor: { id: string; nome: string }) => createSetor({ data: setor }),
+    onSuccess: invalidateSetores,
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Erro ao salvar setor"),
+  });
+
+  const updateSetorMutation = useMutation({
+    mutationFn: (setor: Setor) => updateSetor({ data: setor }),
+    onSuccess: (_, setor) => {
+      // Se o setor renomeado estava no filtro, o filtro acompanha o novo nome.
+      const antigo = setores.find((s) => s.id === setor.id)?.nome;
+      if (antigo && antigo !== setor.nome) {
+        setFilterSetor((atual) => (atual === antigo ? setor.nome : atual));
+      }
+      invalidateSetores();
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Erro ao salvar setor"),
+  });
+
   const createMutation = useMutation({
     mutationFn: (evidencia: Evidencia) => createEvidencia({ data: evidencia }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["evidencias"] }),
+    onError: (e) =>
+      toast.error(e instanceof Error ? e.message : "Erro ao salvar evidência"),
   });
 
   const deleteMutation = useMutation({
@@ -157,7 +206,7 @@ function Index() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="todos">Todos os setores</SelectItem>
-                {SETORES.map((s) => (
+                {setoresFiltro.map((s) => (
                   <SelectItem key={s} value={s}>
                     {s}
                   </SelectItem>
@@ -165,7 +214,21 @@ function Index() {
               </SelectContent>
             </Select>
           </div>
-          <div className="ml-auto flex gap-2">
+          <div className="ml-auto flex flex-wrap gap-2">
+            <Dialog open={manageSetoresOpen} onOpenChange={setManageSetoresOpen}>
+              <DialogTrigger asChild>
+                <Button variant="outline" className="gap-2">
+                  <Factory className="h-4 w-4" /> Setores
+                </Button>
+              </DialogTrigger>
+              <ManageSetoresDialog
+                setores={setores}
+                onAdd={(nome) =>
+                  createSetorMutation.mutate({ id: crypto.randomUUID(), nome })
+                }
+                onUpdate={(s) => updateSetorMutation.mutate(s)}
+              />
+            </Dialog>
             <Dialog open={manageAuditoresOpen} onOpenChange={setManageAuditoresOpen}>
               <DialogTrigger asChild>
                 <Button variant="outline" className="gap-2">
@@ -186,6 +249,7 @@ function Index() {
               </DialogTrigger>
               <NewEvidenceDialog
                 auditores={auditores}
+                setores={setoresAtivos}
                 onAdd={(e) => { addItem(e); setOpen(false); }}
               />
             </Dialog>
@@ -362,12 +426,30 @@ function EvidenceRow({
   return (
     <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr] gap-0">
       <div className="flex items-center justify-center border-b-2 border-border bg-muted/40 p-3 md:border-b-0 md:border-r-2">
-        {item.foto ? (
+        {item.fotos.length === 1 ? (
           <img
-            src={item.foto}
+            src={item.fotos[0]}
             alt="Evidência fotográfica"
             className="max-h-72 w-auto rounded-sm object-contain"
           />
+        ) : item.fotos.length > 1 ? (
+          <div className="grid w-full grid-cols-2 gap-2">
+            {item.fotos.map((f, i) => (
+              <a
+                key={i}
+                href={f}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center justify-center rounded-sm bg-white"
+              >
+                <img
+                  src={f}
+                  alt={`Evidência fotográfica ${i + 1}`}
+                  className="max-h-48 w-auto rounded-sm object-contain"
+                />
+              </a>
+            ))}
+          </div>
         ) : (
           <div className="grid h-40 w-full place-items-center rounded border-2 border-dashed border-border text-xs text-muted-foreground">
             Sem foto anexada
@@ -485,32 +567,193 @@ function ManageAuditoresDialog({
   );
 }
 
+function ManageSetoresDialog({
+  setores,
+  onAdd,
+  onUpdate,
+}: {
+  setores: Setor[];
+  onAdd: (nome: string) => void;
+  onUpdate: (s: Setor) => void;
+}) {
+  const [nome, setNome] = useState("");
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editNome, setEditNome] = useState("");
+
+  function submit() {
+    const trimmed = nome.trim();
+    if (!trimmed) return;
+    onAdd(trimmed);
+    setNome("");
+  }
+
+  function saveEdit(s: Setor) {
+    const trimmed = editNome.trim();
+    if (trimmed && trimmed !== s.nome) onUpdate({ ...s, nome: trimmed });
+    setEditId(null);
+  }
+
+  return (
+    <DialogContent className="max-w-md">
+      <DialogHeader>
+        <DialogTitle>Setores</DialogTitle>
+        <DialogDescription>
+          Cadastre os setores auditados. Setores inativos não aparecem para novas
+          evidências, mas continuam no histórico e no filtro. Renomear um setor
+          também atualiza as evidências já registradas nele.
+        </DialogDescription>
+      </DialogHeader>
+
+      <div className="grid gap-4 py-2">
+        <div className="flex gap-2">
+          <Input
+            placeholder="Nome do setor"
+            value={nome}
+            onChange={(e) => setNome(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                submit();
+              }
+            }}
+          />
+          <Button
+            onClick={submit}
+            className="shrink-0 bg-brand text-brand-foreground hover:bg-brand/90"
+          >
+            <Plus className="h-4 w-4" /> Adicionar
+          </Button>
+        </div>
+
+        {setores.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Nenhum setor cadastrado ainda.</p>
+        ) : (
+          <ul className="divide-y-2 divide-border rounded-md border-2 border-border">
+            {setores.map((s) => (
+              <li key={s.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+                {editId === s.id ? (
+                  <>
+                    <Input
+                      autoFocus
+                      value={editNome}
+                      onChange={(e) => setEditNome(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          saveEdit(s);
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setEditId(null);
+                        }
+                      }}
+                      className="h-8"
+                    />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Salvar nome"
+                      onClick={() => saveEdit(s)}
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Cancelar"
+                      onClick={() => setEditId(null)}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <span className={s.ativo ? "" : "text-muted-foreground line-through"}>
+                      {s.nome}
+                    </span>
+                    {!s.ativo && <Badge variant="outline">Inativo</Badge>}
+                    <div className="ml-auto flex items-center gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Renomear ${s.nome}`}
+                        onClick={() => {
+                          setEditId(s.id);
+                          setEditNome(s.nome);
+                        }}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onUpdate({ ...s, ativo: !s.ativo })}
+                      >
+                        {s.ativo ? "Desativar" : "Ativar"}
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </DialogContent>
+  );
+}
+
 function NewEvidenceDialog({
   auditores,
+  setores,
   onAdd,
 }: {
   auditores: Auditor[];
+  setores: Setor[];
   onAdd: (e: Evidencia) => void;
 }) {
   const [data, setData] = useState(todayISO());
   const [turno, setTurno] = useState("Turno A");
   const [auditor, setAuditor] = useState("");
-  const [setor, setSetor] = useState(SETORES[0]);
+  const [setorEscolhido, setSetor] = useState("");
+  // Usa o primeiro setor ativo enquanto nenhum foi escolhido (ou se o
+  // escolhido foi desativado).
+  const setor = setores.some((s) => s.nome === setorEscolhido)
+    ? setorEscolhido
+    : (setores[0]?.nome ?? "");
   const [nc, setNc] = useState("");
   const [ac, setAc] = useState("");
-  const [foto, setFoto] = useState<string | undefined>();
+  const [fotos, setFotos] = useState<string[]>([]);
+  const [processando, setProcessando] = useState(false);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
-  function onFile(f: File | undefined) {
-    if (!f) return setFoto(undefined);
-    const r = new FileReader();
-    r.onload = () => setFoto(String(r.result));
-    r.readAsDataURL(f);
+  async function onFiles(input: HTMLInputElement) {
+    const files = Array.from(input.files ?? []);
+    // Limpa o input para permitir escolher o mesmo arquivo de novo.
+    input.value = "";
+    if (files.length === 0) return;
+    const vagas = MAX_FOTOS - fotos.length;
+    if (vagas <= 0) {
+      toast.error(`Máximo de ${MAX_FOTOS} fotos por evidência.`);
+      return;
+    }
+    if (files.length > vagas) {
+      toast.error(`Máximo de ${MAX_FOTOS} fotos por evidência; só ${vagas} foram adicionadas.`);
+    }
+    setProcessando(true);
+    try {
+      const novas = await Promise.all(files.slice(0, vagas).map(compressImage));
+      setFotos((atual) => [...atual, ...novas].slice(0, MAX_FOTOS));
+    } catch {
+      toast.error("Não foi possível ler uma das fotos.");
+    } finally {
+      setProcessando(false);
+    }
   }
 
   function submit() {
-    if (!auditor.trim() || !nc.trim() || !ac.trim()) return;
+    if (!auditor.trim() || !setor || !nc.trim() || !ac.trim() || processando) return;
     onAdd({
       id: crypto.randomUUID(),
       data,
@@ -519,12 +762,12 @@ function NewEvidenceDialog({
       setor,
       naoConformidade: nc.trim(),
       acaoCorretiva: ac.trim(),
-      foto,
+      fotos,
       createdAt: Date.now(),
     });
     setNc("");
     setAc("");
-    setFoto(undefined);
+    setFotos([]);
   }
 
   return (
@@ -584,11 +827,19 @@ function NewEvidenceDialog({
         <div className="grid gap-1.5">
           <Label>Setor</Label>
           <Select value={setor} onValueChange={setSetor}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectTrigger>
+              <SelectValue placeholder="Selecione o setor" />
+            </SelectTrigger>
             <SelectContent>
-              {SETORES.map((s) => (
-                <SelectItem key={s} value={s}>{s}</SelectItem>
-              ))}
+              {setores.length === 0 ? (
+                <div className="px-2 py-1.5 text-sm text-muted-foreground">
+                  Nenhum setor ativo cadastrado
+                </div>
+              ) : (
+                setores.map((s) => (
+                  <SelectItem key={s.id} value={s.nome}>{s.nome}</SelectItem>
+                ))
+              )}
             </SelectContent>
           </Select>
         </div>
@@ -612,12 +863,15 @@ function NewEvidenceDialog({
           />
         </div>
         <div className="grid gap-1.5">
-          <Label>Foto (opcional)</Label>
+          <Label>
+            Fotos (opcional — até {MAX_FOTOS})
+          </Label>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant="outline"
               size="sm"
+              disabled={processando || fotos.length >= MAX_FOTOS}
               onClick={() => cameraInputRef.current?.click()}
             >
               <Camera className="mr-1.5 h-4 w-4" />
@@ -627,10 +881,11 @@ function NewEvidenceDialog({
               type="button"
               variant="outline"
               size="sm"
+              disabled={processando || fotos.length >= MAX_FOTOS}
               onClick={() => galleryInputRef.current?.click()}
             >
               <Upload className="mr-1.5 h-4 w-4" />
-              Enviar foto
+              Enviar fotos
             </Button>
             <input
               ref={cameraInputRef}
@@ -638,22 +893,40 @@ function NewEvidenceDialog({
               accept="image/*"
               capture="environment"
               className="sr-only"
-              onChange={(e) => onFile(e.target.files?.[0])}
+              onChange={(e) => onFiles(e.currentTarget)}
             />
             <input
               ref={galleryInputRef}
               type="file"
               accept="image/*"
+              multiple
               className="sr-only"
-              onChange={(e) => onFile(e.target.files?.[0])}
+              onChange={(e) => onFiles(e.currentTarget)}
             />
           </div>
-          {foto && (
-            <img
-              src={foto}
-              alt="Pré-visualização"
-              className="mt-1 max-h-40 w-auto rounded border"
-            />
+          {processando && (
+            <p className="text-xs text-muted-foreground">Processando fotos...</p>
+          )}
+          {fotos.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-2">
+              {fotos.map((f, i) => (
+                <div key={i} className="relative">
+                  <img
+                    src={f}
+                    alt={`Pré-visualização ${i + 1}`}
+                    className="h-24 w-24 rounded border object-cover"
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Remover foto ${i + 1}`}
+                    onClick={() => setFotos((atual) => atual.filter((_, j) => j !== i))}
+                    className="absolute -right-2 -top-2 grid h-6 w-6 place-items-center rounded-full bg-destructive text-white shadow"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       </div>
@@ -661,6 +934,7 @@ function NewEvidenceDialog({
       <DialogFooter>
         <Button
           onClick={submit}
+          disabled={processando}
           className="bg-brand text-brand-foreground hover:bg-brand/90"
         >
           Salvar evidência

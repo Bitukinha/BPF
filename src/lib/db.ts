@@ -19,6 +19,16 @@ function createPool() {
 // Reused across HMR reloads in dev and warm serverless invocations in prod.
 export const pool = globalThis.__bpfPool ?? (globalThis.__bpfPool = createPool());
 
+const SETORES_INICIAIS = [
+  "Moagem",
+  "Extrusão",
+  "Expedição",
+  "Manutenção Industrial",
+  "Envase",
+  "Recebimento",
+  "Almoxarifado",
+];
+
 function ensureSchema() {
   return pool.query(`
     CREATE TABLE IF NOT EXISTS evidencias (
@@ -35,7 +45,27 @@ function ensureSchema() {
     CREATE TABLE IF NOT EXISTS auditores (
       id UUID PRIMARY KEY,
       nome TEXT NOT NULL UNIQUE
-    )
+    );
+    -- Várias fotos por evidência. A coluna antiga "foto" continua existindo
+    -- (registros antigos e a primeira foto dos novos), nada é reescrito.
+    ALTER TABLE evidencias ADD COLUMN IF NOT EXISTS fotos TEXT[];
+    CREATE TABLE IF NOT EXISTS setores (
+      id UUID PRIMARY KEY,
+      nome TEXT NOT NULL UNIQUE,
+      ativo BOOLEAN NOT NULL DEFAULT true,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    -- Semeia com os setores que antes eram fixos no código e com qualquer
+    -- setor já usado em evidências. Roda só enquanto a tabela estiver vazia,
+    -- para não recriar setores renomeados.
+    INSERT INTO setores (id, nome)
+    SELECT gen_random_uuid(), nome FROM (
+      SELECT unnest(ARRAY[${SETORES_INICIAIS.map((s) => `'${s}'`).join(", ")}]) AS nome
+      UNION
+      SELECT DISTINCT setor FROM evidencias
+    ) s
+    WHERE NOT EXISTS (SELECT 1 FROM setores)
+    ON CONFLICT (nome) DO NOTHING
   `);
 }
 

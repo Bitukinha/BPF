@@ -10,9 +10,12 @@ export type Evidencia = {
   setor: string;
   naoConformidade: string;
   acaoCorretiva: string;
-  foto?: string;
+  fotos: string[];
   createdAt: number;
 };
+
+// Limite por evidência; as fotos já chegam comprimidas pelo navegador.
+export const MAX_FOTOS = 10;
 
 const evidenciaInputSchema = z.object({
   id: z.string(),
@@ -22,7 +25,7 @@ const evidenciaInputSchema = z.object({
   setor: z.string(),
   naoConformidade: z.string(),
   acaoCorretiva: z.string(),
-  foto: z.string().optional(),
+  fotos: z.array(z.string()).max(MAX_FOTOS),
   createdAt: z.number(),
 });
 
@@ -35,6 +38,7 @@ function rowToEvidencia(row: {
   nao_conformidade: string;
   acao_corretiva: string;
   foto: string | null;
+  fotos: string[] | null;
   created_at: Date;
 }): Evidencia {
   return {
@@ -45,7 +49,8 @@ function rowToEvidencia(row: {
     setor: row.setor,
     naoConformidade: row.nao_conformidade,
     acaoCorretiva: row.acao_corretiva,
-    foto: row.foto ?? undefined,
+    // Registros antigos só têm a coluna "foto".
+    fotos: row.fotos?.length ? row.fotos : row.foto ? [row.foto] : [],
     createdAt: row.created_at.getTime(),
   };
 }
@@ -53,7 +58,7 @@ function rowToEvidencia(row: {
 export const listEvidencias = createServerFn({ method: "GET" }).handler(async () => {
   await withSchema();
   const result = await pool.query(
-    `SELECT id, data, turno, auditor, setor, nao_conformidade, acao_corretiva, foto, created_at
+    `SELECT id, data, turno, auditor, setor, nao_conformidade, acao_corretiva, foto, fotos, created_at
      FROM evidencias
      ORDER BY created_at DESC`,
   );
@@ -65,8 +70,8 @@ export const createEvidencia = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await withSchema();
     await pool.query(
-      `INSERT INTO evidencias (id, data, turno, auditor, setor, nao_conformidade, acao_corretiva, foto, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9 / 1000.0))`,
+      `INSERT INTO evidencias (id, data, turno, auditor, setor, nao_conformidade, acao_corretiva, foto, fotos, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10 / 1000.0))`,
       [
         data.id,
         data.data,
@@ -75,7 +80,9 @@ export const createEvidencia = createServerFn({ method: "POST" })
         data.setor,
         data.naoConformidade,
         data.acaoCorretiva,
-        data.foto ?? null,
+        // "foto" guarda a primeira, para a versão anterior do app continuar exibindo algo.
+        data.fotos[0] ?? null,
+        data.fotos.length ? data.fotos : null,
         data.createdAt,
       ],
     );
