@@ -3,7 +3,11 @@ import { createRouter } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.gen";
 
 export const getRouter = () => {
-  const queryClient = new QueryClient();
+  // Sem refazer as consultas a cada volta à aba: cada recarga gasta a cota de
+  // transferência do banco (plano gratuito do Neon).
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1 } },
+  });
 
   const router = createRouter({
     routeTree,

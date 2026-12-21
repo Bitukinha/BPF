@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
+import { ErroCarregamento } from "@/components/ErroCarregamento";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -105,7 +106,7 @@ function Index() {
   const [manageAuditoresOpen, setManageAuditoresOpen] = useState(false);
   const [manageSetoresOpen, setManageSetoresOpen] = useState(false);
 
-  const { data: items = [], isLoading } = useQuery({
+  const { data: items = [], isLoading, error, refetch } = useQuery({
     queryKey: ["evidencias"],
     queryFn: () => listEvidencias(),
   });
@@ -321,6 +322,8 @@ function Index() {
           <div className="rounded-lg border-2 border-dashed bg-card p-10 text-center text-sm text-muted-foreground">
             Carregando evidências...
           </div>
+        ) : error ? (
+          <ErroCarregamento erro={error} onTentar={() => refetch()} />
         ) : grouped.length === 0 ? (
           <EmptyState
             onNew={() => setOpen(true)}

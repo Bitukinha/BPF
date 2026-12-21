@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
+import { ErroCarregamento } from "@/components/ErroCarregamento";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -71,7 +72,7 @@ function Indicadores() {
   const [mes, setMes] = useState<string>(hoje.mes);
   const [setor, setSetor] = useState("todos");
 
-  const { data: items = [], isLoading } = useQuery({
+  const { data: items = [], isLoading, error, refetch } = useQuery({
     queryKey: ["evidencias"],
     queryFn: () => listEvidencias(),
   });
@@ -177,6 +178,8 @@ function Indicadores() {
           <div className="rounded-lg border-2 border-dashed bg-card p-10 text-center text-sm text-muted-foreground">
             Carregando indicadores...
           </div>
+        ) : error ? (
+          <ErroCarregamento erro={error} onTentar={() => refetch()} />
         ) : (
           <>
             <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
