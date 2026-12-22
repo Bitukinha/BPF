@@ -40,9 +40,18 @@ const evidenciaInputSchema = z.object({
   createdAt: z.number(),
 });
 
+function isoData(value: Date | string): string {
+  return typeof value === "string" ? value.slice(0, 10) : value.toISOString().slice(0, 10);
+}
+
+function timestampMs(value: Date | string | null): number | null {
+  if (!value) return null;
+  return typeof value === "string" ? Date.parse(value) : value.getTime();
+}
+
 function rowToEvidencia(row: {
   id: string;
-  data: Date;
+  data: Date | string;
   turno: string;
   auditor: string;
   setor: string;
@@ -50,13 +59,13 @@ function rowToEvidencia(row: {
   acao_corretiva: string;
   qtd_fotos: number;
   status: StatusNc;
-  concluida_em: Date | null;
+  concluida_em: Date | string | null;
   concluida_por: string | null;
-  created_at: Date;
+  created_at: Date | string;
 }): EvidenciaResumo {
   return {
     id: row.id,
-    data: row.data.toISOString().slice(0, 10),
+    data: isoData(row.data),
     turno: row.turno,
     auditor: row.auditor,
     setor: row.setor,
@@ -64,9 +73,9 @@ function rowToEvidencia(row: {
     acaoCorretiva: row.acao_corretiva,
     qtdFotos: row.qtd_fotos,
     status: row.status,
-    concluidaEm: row.concluida_em ? row.concluida_em.getTime() : null,
+    concluidaEm: timestampMs(row.concluida_em),
     concluidaPor: row.concluida_por,
-    createdAt: row.created_at.getTime(),
+    createdAt: typeof row.created_at === "string" ? Date.parse(row.created_at) : row.created_at.getTime(),
   };
 }
 
